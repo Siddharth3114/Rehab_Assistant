@@ -3,7 +3,6 @@ from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker
 
 # 1. Create the SQLite Database File
-# This will create a file named 'rehab.db' in your project folder.
 SQLALCHEMY_DATABASE_URL = "sqlite:///./rehab.db"
 
 # 2. Create the Engine
