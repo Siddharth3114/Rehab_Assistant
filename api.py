@@ -6,6 +6,9 @@ from google import genai
 from google.genai import types
 import json
 import os
+from dotenv import load_dotenv
+
+load_dotenv()
 
 # --- NEW IMPORTS FOR DATABASE ---
 from sqlalchemy.orm import Session
@@ -56,11 +59,6 @@ class AdjustmentRequest(BaseModel):
 # --- INITIALIZE APP ---
 app = FastAPI(title="AI Rehab Agent")
 
-from sqlalchemy.orm import Session
-from fastapi import Depends
-import sql_models
-from database import SessionLocal, engine
-
 # Ensure tables are created
 sql_models.Base.metadata.create_all(bind=engine)
 
@@ -109,17 +107,52 @@ class RehabEngine:
 @app.post("/analyze_report")
 async def analyze_report(request: AnalysisRequest, db: Session = Depends(get_db)):
     """
-    Step 1: Parse report -> Save User -> Save Day 1 Plan
+    Step 1: Parse report (Gemini) -> Save User (SQLite) -> Save Day 1 Plan (SQLite)
     """
-    # 1. EXTRACT DATA (Assuming your Gemini logic is here. We will use dummy data for brevity)
-    # injury = run_gemini_extraction(request.report_text)
-    injury = Injury(part=BodyPart.KNEE, diagnosis="ACL Tear", severity=Severity.SEVERE, surgical_intervention=False)
+    # 1. SECURELY LOAD KEY & INITIALIZE GEMINI
+    API_KEY = os.getenv("GEMINI_API_KEY")
+    if not API_KEY:
+        raise HTTPException(status_code=500, detail="API Key not configured in .env file.")
     
-    # 2. GENERATE PLAN
+    client = genai.Client(api_key=API_KEY)
+    
+    schema = {
+        "type": "OBJECT",
+        "properties": {
+            "part": {"type": "STRING", "enum": ["Knee", "Shoulder", "Ankle", "Back"]},
+            "diagnosis": {"type": "STRING"},
+            "severity": {"type": "STRING", "enum": ["Grade 1", "Grade 2", "Grade 3"]},
+            "surgical_intervention": {"type": "BOOLEAN"}
+        },
+        "required": ["part", "diagnosis", "severity", "surgical_intervention"]
+    }
+
+    # 2. CALL GEMINI FOR REAL EXTRACTION
+    try:
+        prompt = f"""
+        Extract injury data from: {request.report_text}
+        Rules: Map 'mild' to 'Grade 1', 'moderate' to 'Grade 2', 'severe/tear' to 'Grade 3'. 
+        If surgery or 'post-op' is mentioned, set surgical_intervention to true.
+        """
+        response = client.models.generate_content(
+            model="gemini-flash-latest",
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                response_schema=schema
+            )
+        )
+        # Parse the JSON string from Gemini into a Python dictionary, then to our Pydantic model
+        data = json.loads(response.text)
+        injury = Injury(**data)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"AI Extraction Error: {str(e)}")
+    
+    # 3. GENERATE PLAN FROM AI DATA
     engine = RehabEngine()
     plan_exercises = engine.get_template(injury)
 
-    # 3. SAVE USER TO DATABASE
+    # 4. SAVE USER TO DATABASE
     db_user = sql_models.User(
         name=request.athlete_name,
         injury_part=injury.part.value,
@@ -131,8 +164,7 @@ async def analyze_report(request: AnalysisRequest, db: Session = Depends(get_db)
     db.commit()
     db.refresh(db_user) # Get the new User ID
 
-    # 4. SAVE PLAN TO DATABASE
-    # SQLite can't store complex lists directly, so we convert the Pydantic models to a JSON string
+    # 5. SAVE PLAN TO DATABASE
     exercises_json_string = json.dumps([ex.model_dump() for ex in plan_exercises])
     
     db_plan = sql_models.Plan(

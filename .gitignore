@@ -1,0 +1,4 @@
+# .gitignore
+.env
+rehab.db
+__pycache__/

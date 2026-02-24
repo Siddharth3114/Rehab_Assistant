@@ -5,6 +5,8 @@ from google import genai
 from google.genai import types
 import json
 import time
+import os
+from dotenv import load_dotenv
 
 # --- 1. DATA MODELS ---
 
@@ -105,7 +107,9 @@ def real_gemini_extractor(report_text: str) -> Injury:
     Uses the new Google GenAI SDK to extract data.
     Includes error handling for 'Too Many Requests'.
     """
-    API_KEY = "AIzaSyBZltduNAkTJpNjdOFVCvKSrOI-6dkx9WM"
+    API_KEY = os.getenv("GEMINI_API_KEY") 
+    if not API_KEY:
+        raise HTTPException(status_code=500, detail="API Key not configured.")
     
     # 1. Initialize the new Client
     client = genai.Client(api_key=API_KEY)
